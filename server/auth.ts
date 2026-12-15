@@ -44,6 +44,7 @@ export function setSessionCookie(res: Response, token: string): void {
   res.cookie(SESSION_COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: 'lax',
+    secure: Boolean(process.env.VERCEL),
     path: '/',
     maxAge: 30 * 24 * 60 * 60 * 1000,
   });
@@ -53,8 +54,62 @@ export function clearSessionCookie(res: Response): void {
   res.clearCookie(SESSION_COOKIE_NAME, {
     httpOnly: true,
     sameSite: 'lax',
+    secure: Boolean(process.env.VERCEL),
     path: '/',
   });
+}
+
+function getSessionSecret(): string {
+  return process.env.SESSION_SECRET || 'triggermail-session-secret-v1';
+}
+
+export function createSignedSessionToken(user: AuthUser, ttlDays = 30): string {
+  const exp = Date.now() + ttlDays * 24 * 60 * 60 * 1000;
+  const payload = Buffer.from(
+    JSON.stringify({ id: user.id, username: user.username, isGuest: user.isGuest, exp }),
+    'utf8'
+  ).toString('base64url');
+  const sig = crypto.createHmac('sha256', getSessionSecret()).update(payload).digest('hex');
+  return `${payload}.${sig}`;
+}
+
+export function verifySignedSessionToken(token: string): AuthUser | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payload, sig] = parts;
+  if (!payload || !sig) return null;
+
+  const expectedSig = crypto.createHmac('sha256', getSessionSecret()).update(payload).digest('hex');
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expectedBuf = Buffer.from(expectedSig, 'utf8');
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      id?: string;
+      username?: string;
+      isGuest?: boolean;
+      exp?: number;
+    };
+    if (!parsed.id || !parsed.username || typeof parsed.exp !== 'number' || parsed.exp <= Date.now()) {
+      return null;
+    }
+    return {
+      id: parsed.id,
+      username: parsed.username,
+      isGuest: Boolean(parsed.isGuest),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function createSessionForUser(db: AppDb, user: UserRow, ttlDays = 30): string {
+  const token = createSignedSessionToken(toPublicUser(user), ttlDays);
+  db.createSession(user.id, ttlDays, token);
+  return token;
 }
 
 export function createRequireAuth(db: AppDb) {
@@ -66,13 +121,24 @@ export function createRequireAuth(db: AppDb) {
     }
 
     const found = db.getSessionWithUser(token);
-    if (!found) {
+    if (found) {
+      req.authUser = toPublicUser(found.user);
+      req.sessionToken = token;
+      next();
+      return;
+    }
+
+    // Recover session seamlessly across serverless cold starts when cookie carries valid HMAC token
+    const verified = verifySignedSessionToken(token);
+    if (!verified) {
       clearSessionCookie(res);
       res.status(401).json({ error: 'Session expired or invalid.' });
       return;
     }
 
-    req.authUser = toPublicUser(found.user);
+    const hydrated = db.ensureUser(verified.id, verified.username, verified.isGuest);
+    db.createSession(hydrated.id, 30, token);
+    req.authUser = toPublicUser(hydrated);
     req.sessionToken = token;
     next();
   };

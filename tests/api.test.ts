@@ -185,4 +185,36 @@ test('TriggerMail API end-to-end suite', async (t) => {
     });
     assert.equal(badKey.status, 400);
   });
+
+  await t.test('6. Restore inboxes endpoint and Vercel serverless entrypoint export', async () => {
+    const restoreRes = await user1.request('POST', '/api/inboxes/restore', {
+      inboxes: [
+        { address: 'steam.hero.99@zerodrop-sandbox.online', label: 'Duplicate', platform: 'steam' },
+        { address: 'restored-gaming-01@zerodrop-sandbox.online', label: 'Restored', platform: 'riot' },
+      ],
+    });
+    assert.equal(restoreRes.status, 200);
+    const addresses = restoreRes.json.inboxes.map((i: { address: string }) => i.address);
+    assert.ok(addresses.includes('restored-gaming-01@zerodrop-sandbox.online'));
+    assert.equal(
+      addresses.filter((a: string) => a === 'steam.hero.99@zerodrop-sandbox.online').length,
+      1
+    );
+
+    const prevDbPath = process.env.DB_PATH;
+    process.env.DB_PATH = path.join(tempDir, 'vercel-entry.db');
+    let vercelDb: { close(): void } | undefined;
+    try {
+      const vercelMod = await import('../api/index');
+      vercelDb = vercelMod.db;
+      assert.equal(typeof vercelMod.default, 'function');
+    } finally {
+      vercelDb?.close();
+      if (prevDbPath === undefined) {
+        delete process.env.DB_PATH;
+      } else {
+        process.env.DB_PATH = prevDbPath;
+      }
+    }
+  });
 });

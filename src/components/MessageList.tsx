@@ -15,7 +15,7 @@ interface MessageListProps {
   emails: EmailMessage[];
   selectedEmailId: string | null;
   searchQuery: string;
-  sseConnected: boolean;
+  liveMode: 'connecting' | 'sse' | 'polling';
   syncing: boolean;
   waitingSecondsLeft: number | null;
   heldReason: string | null;
@@ -40,7 +40,7 @@ export const MessageList: React.FC<MessageListProps> = ({
   emails,
   selectedEmailId,
   searchQuery,
-  sseConnected,
+  liveMode,
   syncing,
   waitingSecondsLeft,
   heldReason,
@@ -66,9 +66,20 @@ export const MessageList: React.FC<MessageListProps> = ({
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span className={sseConnected ? 'live-dot' : ''} style={!sseConnected ? { width: 8, height: 8, borderRadius: '50%', background: '#64748b' } : undefined} />
+            <span
+              className={liveMode !== 'connecting' ? 'live-dot' : ''}
+              style={
+                liveMode === 'connecting'
+                  ? { width: 8, height: 8, borderRadius: '50%', background: '#64748b' }
+                  : undefined
+              }
+            />
             <span style={{ fontSize: 12.5, fontWeight: 600 }}>
-              {sseConnected ? 'Live • ZeroDrop' : 'Connecting...'}
+              {liveMode === 'sse'
+                ? 'Live • ZeroDrop'
+                : liveMode === 'polling'
+                  ? 'Live • Auto-Sync'
+                  : 'Connecting...'}
             </span>
           </div>
 

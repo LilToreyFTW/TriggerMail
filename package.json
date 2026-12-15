@@ -6,10 +6,10 @@
   "scripts": {
     "dev:server": "tsx watch server/index.ts",
     "dev:client": "vite",
-    "dev": "concurrently -k -n SERVER,CLIENT -c cyan,magenta \"npm.cmd run dev:server\" \"npm.cmd run dev:client\"",
+    "dev": "concurrently -k -n SERVER,CLIENT -c cyan,magenta \"tsx watch server/index.ts\" \"vite\"",
     "build:client": "vite build",
     "build:server": "tsc -p tsconfig.server.json",
-    "build": "npm.cmd run build:client && npm.cmd run build:server",
+    "build": "vite build && tsc -p tsconfig.server.json",
     "start": "node dist-server/index.js",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
     "test": "tsx --test tests/api.test.ts"

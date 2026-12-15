@@ -25,7 +25,7 @@ export function App() {
   const [activeView, setActiveView] = useState<'mail' | 'hub'>('mail');
   const [searchQuery, setSearchQuery] = useState('');
 
-  const [sseConnected, setSseConnected] = useState(false);
+  const [liveMode, setLiveMode] = useState<'connecting' | 'sse' | 'polling'>('connecting');
   const [syncing, setSyncing] = useState(false);
   const [waitingSecondsLeft, setWaitingSecondsLeft] = useState<number | null>(null);
   const [heldReason, setHeldReason] = useState<string | null>(null);
@@ -71,11 +71,67 @@ export function App() {
   const applyAuthPayload = useCallback((payload: AuthPayload) => {
     setUser(payload.user);
     setConfig(payload.config);
-    setInboxes(payload.inboxes);
-    setActiveInboxId(payload.inboxes[0]?.id || '');
     setSelectedEmailId(null);
     setHeldReason(null);
+
+    if (payload.inboxes.length > 0) {
+      setInboxes(payload.inboxes);
+      setActiveInboxId(payload.inboxes[0].id);
+      return;
+    }
+
+    setInboxes([]);
+    setActiveInboxId('');
+
+    let saved: Array<{ address: string; label?: string; platform?: string }> = [];
+    try {
+      const raw = localStorage.getItem(`triggermail_inboxes_${payload.user.username}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) saved = parsed;
+      }
+    } catch {
+      saved = [];
+    }
+
+    if (saved.length > 0) {
+      void api
+        .restoreInboxes(saved)
+        .then((res) => {
+          if (res.inboxes.length > 0) {
+            setInboxes(res.inboxes);
+            setActiveInboxId(res.inboxes[0].id);
+          }
+        })
+        .catch(() => {
+          // ignore recovery error
+        });
+    } else {
+      void api
+        .createInbox({ mode: 'random', label: 'Instant Inbox' })
+        .then((res) => {
+          setInboxes([res.inbox]);
+          setActiveInboxId(res.inbox.id);
+        })
+        .catch(() => {
+          // ignore
+        });
+    }
   }, []);
+
+  useEffect(() => {
+    if (!user || inboxes.length === 0) return;
+    try {
+      localStorage.setItem(
+        `triggermail_inboxes_${user.username}`,
+        JSON.stringify(
+          inboxes.map((i) => ({ address: i.address, label: i.label, platform: i.platform }))
+        )
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [user, inboxes]);
 
   useEffect(() => {
     api
@@ -118,44 +174,94 @@ export function App() {
     void refreshEmails();
   }, [refreshEmails]);
 
-  // Live ZeroDrop SSE stream for active inbox
+  // Live ZeroDrop SSE stream with automatic polling fallback (for serverless runtimes like Vercel)
   useEffect(() => {
     if (!user || !activeInboxId) {
-      setSseConnected(false);
+      setLiveMode('connecting');
       return;
     }
 
-    setSseConnected(false);
+    let cancelled = false;
+    let pollTimer: number | null = null;
+    let pollingStarted = false;
+    let unsubscribeSse = () => {};
+
+    setLiveMode('connecting');
     setHeldReason(null);
 
-    const unsubscribe = subscribeToInboxStream(activeInboxId, {
-      onConnected: () => setSseConnected(true),
-      onEmail: (incoming) => {
-        setEmails((prev) => {
-          const exists = prev.some((e) => e.id === incoming.id);
-          if (exists) return prev;
-          return [incoming, ...prev];
-        });
-        setSelectedEmailId((prev) => prev || incoming.id);
-        void refreshInboxes();
-        addToast({
-          title: 'New Email Received',
-          message: `${incoming.subject} (${incoming.from})`,
-          type: 'success',
-          otp: incoming.otp,
-        });
+    const handleIncomingEmail = (incoming: EmailMessage) => {
+      setEmails((prev) => {
+        const exists = prev.some((e) => e.id === incoming.id);
+        if (exists) return prev;
+        return [incoming, ...prev];
+      });
+      setSelectedEmailId((prev) => prev || incoming.id);
+      void refreshInboxes();
+      addToast({
+        title: 'New Email Received',
+        message: `${incoming.subject} (${incoming.from})`,
+        type: 'success',
+        otp: incoming.otp,
+      });
+    };
+
+    const startPollingFallback = () => {
+      if (cancelled || pollingStarted) return;
+      pollingStarted = true;
+      unsubscribeSse();
+      setLiveMode('polling');
+
+      const pollOnce = async () => {
+        if (cancelled) return;
+        try {
+          const res = await api.syncInbox(activeInboxId);
+          if (cancelled) return;
+          if (res.heldReason) setHeldReason(res.heldReason);
+          if (res.newCount > 0) {
+            setEmails(res.emails);
+            setSelectedEmailId((prev) => prev || res.newEmails[0]?.id || null);
+            void refreshInboxes();
+            const first = res.newEmails[0];
+            if (first) {
+              addToast({
+                title: 'New Email Received',
+                message: `${first.subject} (${first.from})`,
+                type: 'success',
+                otp: first.otp,
+              });
+            }
+          }
+        } catch {
+          // ignore transient poll errors
+        }
+      };
+
+      void pollOnce();
+      pollTimer = window.setInterval(() => {
+        void pollOnce();
+      }, 4000);
+    };
+
+    unsubscribeSse = subscribeToInboxStream(activeInboxId, {
+      onConnected: () => {
+        if (!cancelled && !pollingStarted) setLiveMode('sse');
       },
+      onEmail: handleIncomingEmail,
       onHeld: (reason) => {
         setHeldReason(reason);
       },
       onError: () => {
-        setSseConnected(false);
+        startPollingFallback();
       },
     });
 
     return () => {
-      unsubscribe();
-      setSseConnected(false);
+      cancelled = true;
+      unsubscribeSse();
+      if (pollTimer !== null) {
+        window.clearInterval(pollTimer);
+      }
+      setLiveMode('connecting');
     };
   }, [user, activeInboxId, addToast, refreshInboxes]);
 
@@ -524,7 +630,7 @@ export function App() {
                 emails={filteredEmails}
                 selectedEmailId={selectedEmailId}
                 searchQuery={searchQuery}
-                sseConnected={sseConnected}
+                liveMode={liveMode}
                 syncing={syncing}
                 waitingSecondsLeft={waitingSecondsLeft}
                 heldReason={heldReason}

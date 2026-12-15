@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
@@ -71,9 +72,10 @@ export interface AppDb {
   raw: DatabaseSync;
   close(): void;
   createUser(username: string, passwordHash: string, isGuest?: boolean): UserRow;
+  ensureUser(id: string, username: string, isGuest: boolean): UserRow;
   getUserByUsername(username: string): UserRow | undefined;
   getUserById(id: string): UserRow | undefined;
-  createSession(userId: string, ttlDays?: number): SessionRow;
+  createSession(userId: string, ttlDays?: number, customToken?: string): SessionRow;
   getSessionWithUser(token: string): { session: SessionRow; user: UserRow } | undefined;
   deleteSession(token: string): void;
   createInbox(userId: string, address: string, label?: string, platform?: string): InboxRow;
@@ -101,7 +103,11 @@ export interface AppDb {
 
 export function createDb(dbPathInput?: string): AppDb {
   const dbPath =
-    dbPathInput || process.env.DB_PATH || path.join(process.cwd(), 'data', 'triggermail.db');
+    dbPathInput ||
+    process.env.DB_PATH ||
+    (process.env.VERCEL
+      ? path.join(os.tmpdir(), 'triggermail.db')
+      : path.join(process.cwd(), 'data', 'triggermail.db'));
   const dir = path.dirname(dbPath);
   if (dir && dir !== '.') {
     fs.mkdirSync(dir, { recursive: true });
@@ -189,6 +195,27 @@ export function createDb(dbPathInput?: string): AppDb {
       };
     },
 
+    ensureUser(id: string, username: string, isGuest: boolean): UserRow {
+      const byId = this.getUserById(id);
+      if (byId) return byId;
+      const cleanName = username.toLowerCase();
+      const byName = this.getUserByUsername(cleanName);
+      if (byName) return byName;
+
+      const createdAt = new Date().toISOString();
+      db.prepare(
+        `INSERT INTO users (id, username, password_hash, is_guest, created_at)
+         VALUES (?, ?, ?, ?, ?)`
+      ).run(id, cleanName, 'restored', isGuest ? 1 : 0, createdAt);
+      return {
+        id,
+        username: cleanName,
+        password_hash: 'restored',
+        is_guest: isGuest ? 1 : 0,
+        created_at: createdAt,
+      };
+    },
+
     getUserByUsername(username: string): UserRow | undefined {
       return db
         .prepare(`SELECT id, username, password_hash, is_guest, created_at FROM users WHERE username = ?`)
@@ -201,14 +228,14 @@ export function createDb(dbPathInput?: string): AppDb {
         .get(id) as UserRow | undefined;
     },
 
-    createSession(userId: string, ttlDays = 30): SessionRow {
-      const token = crypto.randomBytes(32).toString('hex');
+    createSession(userId: string, ttlDays = 30, customToken?: string): SessionRow {
+      const token = customToken || crypto.randomBytes(32).toString('hex');
       const now = new Date();
       const expires = new Date(now.getTime() + ttlDays * 24 * 60 * 60 * 1000);
       const createdAt = now.toISOString();
       const expiresAt = expires.toISOString();
       db.prepare(
-        `INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)`
+        `INSERT OR REPLACE INTO sessions (token, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)`
       ).run(token, userId, createdAt, expiresAt);
       return { token, user_id: userId, created_at: createdAt, expires_at: expiresAt };
     },

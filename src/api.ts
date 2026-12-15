@@ -98,6 +98,12 @@ export const api = {
       method: 'DELETE',
     }),
 
+  restoreInboxes: (inboxes: Array<{ address: string; label?: string; platform?: string }>) =>
+    request<{ inboxes: Inbox[] }>('/api/inboxes/restore', {
+      method: 'POST',
+      body: JSON.stringify({ inboxes }),
+    }),
+
   listEmails: (params: {
     inboxId?: string;
     platform?: string;

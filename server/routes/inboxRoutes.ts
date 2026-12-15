@@ -50,6 +50,31 @@ export function createInboxRoutes(deps: { db: AppDb; zerodrop: ZeroDropService }
     res.status(201).json({ inbox: serializeInbox(inbox) });
   });
 
+  router.post('/restore', (req: AuthenticatedRequest, res) => {
+    const items = Array.isArray(req.body?.inboxes) ? req.body.inboxes : [];
+    const userId = req.authUser!.id;
+
+    for (const item of items.slice(0, 25)) {
+      const rawAddress = typeof item?.address === 'string' ? item.address.trim().toLowerCase() : '';
+      if (!rawAddress || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawAddress)) continue;
+      if (db.getInboxByAddress(rawAddress)) continue;
+
+      try {
+        db.createInbox(
+          userId,
+          rawAddress,
+          typeof item?.label === 'string' ? item.label : '',
+          typeof item?.platform === 'string' ? item.platform : ''
+        );
+      } catch {
+        // Ignore individual restore conflicts
+      }
+    }
+
+    const inboxes = db.getInboxesByUser(userId).map(serializeInbox);
+    res.json({ inboxes });
+  });
+
   router.patch('/:id', (req: AuthenticatedRequest, res) => {
     const { label, platform } = req.body ?? {};
     const updated = db.updateInbox(String(req.params.id), req.authUser!.id, {

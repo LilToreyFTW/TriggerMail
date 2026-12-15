@@ -3,6 +3,7 @@ import { Router } from 'express';
 import {
   clearSessionCookie,
   createRequireAuth,
+  createSessionForUser,
   hashPassword,
   SESSION_COOKIE_NAME,
   setSessionCookie,
@@ -84,8 +85,8 @@ export function createAuthRoutes(deps: { db: AppDb; zerodrop: ZeroDropService })
       typeof platform === 'string' ? platform : ''
     );
 
-    const session = db.createSession(user.id);
-    setSessionCookie(res, session.token);
+    const token = createSessionForUser(db, user);
+    setSessionCookie(res, token);
 
     res.status(201).json({
       user: toPublicUser(user),
@@ -107,8 +108,8 @@ export function createAuthRoutes(deps: { db: AppDb; zerodrop: ZeroDropService })
       return;
     }
 
-    const session = db.createSession(user.id);
-    setSessionCookie(res, session.token);
+    const token = createSessionForUser(db, user);
+    setSessionCookie(res, token);
 
     res.json({
       user: toPublicUser(user),
@@ -126,8 +127,8 @@ export function createAuthRoutes(deps: { db: AppDb; zerodrop: ZeroDropService })
     const user = db.createUser(guestUsername, hashPassword(guestPassword), true);
     db.createInbox(user.id, address, 'Instant Guest Inbox', '');
 
-    const session = db.createSession(user.id);
-    setSessionCookie(res, session.token);
+    const token = createSessionForUser(db, user);
+    setSessionCookie(res, token);
 
     res.status(201).json({
       user: toPublicUser(user),

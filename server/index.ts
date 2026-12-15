@@ -34,7 +34,7 @@ export function createApp(options?: { dbPath?: string; zerodropBaseUrl?: string 
   app.use('/api/settings', createSettingsRoutes({ db, zerodrop }));
 
   const distDir = path.resolve(process.cwd(), 'dist');
-  if (fs.existsSync(distDir)) {
+  if (!process.env.VERCEL && fs.existsSync(distDir)) {
     app.use(express.static(distDir));
     app.get('*', (req, res, next) => {
       if (req.path.startsWith('/api')) {

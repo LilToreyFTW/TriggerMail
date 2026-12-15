@@ -173,6 +173,11 @@ export function createEmailRoutes(deps: { db: AppDb; zerodrop: ZeroDropService }
   });
 
   router.get('/inboxes/:id/stream', (req: AuthenticatedRequest, res) => {
+    if (process.env.VERCEL) {
+      res.status(501).json({ error: 'SSE not supported in serverless runtime; use polling.' });
+      return;
+    }
+
     const inbox = db.getInboxById(String(req.params.id));
     if (!inbox || inbox.user_id !== req.authUser!.id) {
       res.status(404).json({ error: 'Inbox not found.' });
