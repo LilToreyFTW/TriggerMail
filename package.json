@@ -1,0 +1,40 @@
+{
+  "name": "triggermail",
+  "version": "1.0.0",
+  "private": true,
+  "description": "TriggerMail — Gaming verification & inbox email web app powered by ZeroDrop",
+  "scripts": {
+    "dev:server": "tsx watch server/index.ts",
+    "dev:client": "vite",
+    "dev": "concurrently -k -n SERVER,CLIENT -c cyan,magenta \"npm.cmd run dev:server\" \"npm.cmd run dev:client\"",
+    "build:client": "vite build",
+    "build:server": "tsc -p tsconfig.server.json",
+    "build": "npm.cmd run build:client && npm.cmd run build:server",
+    "start": "node dist-server/index.js",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "test": "tsx --test tests/api.test.ts"
+  },
+  "dependencies": {
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "lucide-react": "^0.469.0",
+    "mailparser": "^3.7.2",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "zerodrop-client": "^0.5.1"
+  },
+  "devDependencies": {
+    "@types/cookie-parser": "^1.4.8",
+    "@types/express": "^5.0.0",
+    "@types/mailparser": "^3.4.6",
+    "@types/node": "^22.10.2",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.6"
+  }
+}
